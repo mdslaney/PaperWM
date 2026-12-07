@@ -116,16 +116,16 @@ export function setupActions(settings) {
         { settings, mutterFlags: Meta.KeyBindingFlags.IS_REVERSED });
 
     registerAction('move-monitor-right', mw => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.RIGHT, true, true, mw);
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.RIGHT, true, true, mw ?? display.focus_window);
     }, { settings, requiresWindow: true });
     registerAction('move-monitor-left', mw => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.LEFT, true, true, mw);
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.LEFT, true, true, mw ?? display.focus_window);
     }, { settings, requiresWindow: true });
     registerAction('move-monitor-above', mw => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.UP, true, true, mw);
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.UP, true, true, mw ?? display.focus_window);
     }, { settings, requiresWindow: true });
     registerAction('move-monitor-below', mw => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.DOWN, true, true, mw);
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.DOWN, true, true, mw ?? display.focus_window);
     }, { settings, requiresWindow: true });
 
     registerAction('switch-monitor-right', () => {
