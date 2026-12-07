@@ -450,6 +450,11 @@
         <summary>Activate the window under mouse cursor</summary>
     </key>
 
+    <key type="as" name="open-command-palette">
+      <default>[]</default>
+      <summary>Open command palette</summary>
+    </key>
+
     <key type="as" name="close-window">
       <default><![CDATA[['<Super>BackSpace']]]></default>
       <summary>Close the active window</summary>

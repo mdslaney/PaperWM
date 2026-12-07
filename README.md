@@ -326,6 +326,13 @@ _Reordering "taken" windows and selectively dropping them:_
 
 https://github.com/paperwm/PaperWM/assets/30424662/c7c50471-f352-4693-a936-2e711189f933
 
+## Command palette
+
+Assign **Open command palette** in **Preferences → Keybindings**. For example,
+use <kbd>Super</kbd><kbd>Shift</kbd><kbd>P</kbd>. Type part of an action's name
+to search, including actions with no shortcut. Use the arrow keys to select and
+<kbd>Enter</kbd> to run it, or <kbd>Escape</kbd> to close the palette.
+
 ## User configuration & development ##
 
 You can supply a custom `user.css` in `~/.config/paperwm/`. This user stylesheet can override the default styles of paperwm (e.g. from `~/.local/share/gnome-shell/extensions/paperwm@paperwm.github.com/user.css` or `/usr/share/gnome-shell/extensions/paperwm@paperwm.github.com/user.css`), gnome or even other extensions. The same rules as for CSS in the browser apply (i.e. CSS rules are additive). 

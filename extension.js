@@ -12,6 +12,8 @@ import {
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import * as CommandPalette from './commandPalette.js';
+
 /**
    The currently used modules
      - tiling is the main module, responsible for tiling and workspaces
@@ -49,7 +51,7 @@ export default class PaperWM extends Extension {
     modules = [
         Utils, Settings, Patches,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
-        Workspace, Tiling, Topbar, App, Grab,
+        Workspace, Tiling, Topbar, App, Grab, CommandPalette,
     ];
 
     #userStylesheet = null;
