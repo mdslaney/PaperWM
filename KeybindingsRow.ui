@@ -93,6 +93,21 @@
                 </child>
 
                 <child>
+                  <object class="GtkButton">
+                    <property name="label" translatable="yes">Add chord…</property>
+                    <property name="action-name">keybinding.add-chord</property>
+                    <property name="halign">end</property>
+                    <property name="margin-top">8px</property>
+                    <property name="margin-end">12px</property>
+                    <property name="margin-bottom">8px</property>
+                    <layout>
+                      <property name="row">2</property>
+                      <property name="column">1</property>
+                    </layout>
+                  </object>
+                </child>
+
+                <child>
                   <object class="GtkButton" id="addButton">
                     <property name="label" translatable="yes">Add shortcut…</property>
                     <property name="action-name">keybinding.add</property>

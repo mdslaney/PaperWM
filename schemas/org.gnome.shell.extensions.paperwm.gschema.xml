@@ -9,6 +9,11 @@
       <summary>Shortcuts for dynamically registered actions and shortcut sequences</summary>
     </key>
 
+    <key type="a{sb}" name="chord-prefix-overrides">
+      <default>{}</default>
+      <summary>Chord prefixes explicitly allowed to override GNOME shortcuts</summary>
+    </key>
+
     <key type="as" name="new-window">
       <default><![CDATA[['<Super>Return', '<Super>n']]]></default>
       <summary>Open new window</summary>

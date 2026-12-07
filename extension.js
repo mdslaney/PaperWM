@@ -10,6 +10,8 @@ import {
     Stackoverlay, Scratch, Workspace, Tiling, Topbar, Patches, App, Grab
 } from './imports.js';
 
+import * as ChordKeybindings from './chordKeybindings.js';
+
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 /**
@@ -48,7 +50,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 export default class PaperWM extends Extension {
     modules = [
         Utils, Settings, Patches,
-        Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
+        Gestures, Keybindings, ChordKeybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
         Workspace, Tiling, Topbar, App, Grab,
     ];
 

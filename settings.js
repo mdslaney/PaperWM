@@ -24,12 +24,14 @@ export const EnsureViewportAnimation = { NONE: 0, TRANSLATE: 1, FADE: 2 };
 export let prefs;
 let gsettings, keybindSettings, _overriddingConflicts;
 let acceleratorParse;
+let chordOverrides = new Set();
 export function enable(extension) {
     gsettings = extension.getSettings();
     keybindSettings = extension.getSettings(KEYBINDINGS_KEY);
 
     acceleratorParse = new AcceleratorParse();
     _overriddingConflicts = false;
+    chordOverrides.clear();
     prefs = {};
     [
         'window-gap',
@@ -164,7 +166,7 @@ export function accelerator_parse(keystr) {
 /**
  * Two keystrings can represent the same key combination
  */
-export function keystrToKeycombo(keystr) {
+export function keystrToKeycombo(keystr, parse = accelerator_parse) {
     // Above_Tab is a fake keysymbol provided by mutter
     let aboveTab = false;
     if (keystr.match(/Above_Tab/) || keystr.match(/grave/)) {
@@ -172,7 +174,7 @@ export function keystrToKeycombo(keystr) {
         aboveTab = true;
     }
 
-    let [, key, mask] = accelerator_parse(keystr);
+    let [, key, mask] = parse(keystr);
     if (aboveTab)
         key = META_KEY_ABOVE_TAB;
     return `${key}|${mask}`; // Since js doesn't have a mapable tuple type
@@ -185,7 +187,7 @@ export function generateKeycomboMap(settings) {
         if (value.get_type_string() !== 'as')
             continue;
 
-        for (let combo of value.deep_unpack().map(keystrToKeycombo)) {
+        for (let combo of value.deep_unpack().map(stroke => keystrToKeycombo(stroke))) {
             if (combo === '0|0')
                 continue;
             if (map[combo]) {
@@ -221,8 +223,8 @@ export function findConflicts(schemas) {
 /**
  * Returns / reconstitutes saved overrides list.
  */
-export function getSavedOverrides() {
-    let saveListJson = gsettings.get_string(RESTORE_KEYBINDS_KEY);
+export function getSavedOverrides(rootSettings = gsettings) {
+    let saveListJson = rootSettings.get_string(RESTORE_KEYBINDS_KEY);
     let saveList;
     try {
         saveList = new Map(Object.entries(JSON.parse(saveListJson)));
@@ -239,110 +241,138 @@ export function saveOverrides(overrides) {
     gsettings.set_string(RESTORE_KEYBINDS_KEY, JSON.stringify(Object.fromEntries(overrides)));
 }
 
+export function changingOverrides() {
+    return _overriddingConflicts;
+}
+
+export function setChordOverrides(overrides) {
+    if (overrides.size === chordOverrides.size && [...overrides].every(combo => chordOverrides.has(combo)))
+        return false;
+    chordOverrides = new Set(overrides);
+    overrideConflicts();
+    return true;
+}
+
+export function getChordPrefixConflicts(rootSettings = gsettings, parse = accelerator_parse) {
+    const saved = getSavedOverrides(rootSettings);
+    const owners = new Map();
+
+    for (const settings of getConflictSettings()) {
+        for (const key of settings.list_keys()) {
+            const value = settings.get_value(key);
+            if (value.get_type_string() !== 'as')
+                continue;
+
+            const override = saved.get(`${settings.schema_id}:${key}`) ?? saved.get(key);
+            const bindings = override?.schema_id === settings.schema_id
+                ? JSON.parse(override.bind) : value.deep_unpack();
+            for (const stroke of bindings) {
+                const combo = keystrToKeycombo(stroke, parse);
+                if (combo === '0|0')
+                    continue;
+
+                const label = settings.settings_schema.get_key(key).get_summary() || key;
+                const previous = owners.get(combo) ?? [];
+                previous.push({ key, label });
+                owners.set(combo, previous);
+            }
+        }
+    }
+    return owners;
+}
+
 export function conflictKeyChanged(settings, key) {
-    if (_overriddingConflicts) {
+    if (_overriddingConflicts || settings.get_value(key).get_type_string() !== 'as')
         return;
-    }
 
-    const newKeybind = settings.get_value(key).deep_unpack();
-    if (Array.isArray(newKeybind) && newKeybind.length === 0) {
-        return;
-    }
-
+    // Keep external shortcut edits, including explicit removal of a binding.
     const saveList = getSavedOverrides();
-    saveList.delete(key);
+    saveList.delete(`${settings.schema_id}:${key}`);
+    if (saveList.get(key)?.schema_id === settings.schema_id)
+        saveList.delete(key);
     saveOverrides(saveList);
-
-    // check for new conflicts
     return overrideConflicts(key);
 }
 
 /**
- * Override conflicts and save original values for restore.
+ * Save the original shortcuts before changing GNOME settings. A native
+ * PaperWM shortcut retains the existing whole-action override behavior.
+ * A chord prefix only removes that accelerator from the GNOME action.
  */
 export function overrideConflicts(checkKey = null) {
-    if (_overriddingConflicts) {
-        return;
-    }
+    if (_overriddingConflicts)
+        return false;
 
     _overriddingConflicts = true;
-    let saveList = getSavedOverrides();
+    try {
+        const previous = getSavedOverrides();
+        const native = generateKeycomboMap(keybindSettings);
+        const saveList = new Map();
+        const changes = [];
 
-    // restore orignal keybinds prior to conflict overriding
-    restoreConflicts();
+        for (const settings of getConflictSettings()) {
+            for (const key of settings.list_keys()) {
+                const value = settings.get_value(key);
+                if (value.get_type_string() !== 'as')
+                    continue;
 
-    let disableAll = [];
-    const foundConflicts = findConflicts();
-    for (let conflict of foundConflicts) {
-        // save conflicts (list of names of conflicting keybinds)
-        let { conflicts, settings } = conflict;
+                const id = `${settings.schema_id}:${key}`;
+                const saved = previous.get(id) ?? previous.get(key);
+                const current = value.deep_unpack();
+                const bindings = saved?.schema_id === settings.schema_id ? JSON.parse(saved.bind) : current;
+                const combos = bindings.map(stroke => keystrToKeycombo(stroke));
+                const remaining = combos.some(combo => native[combo]) ? [] :
+                    bindings.filter((_stroke, index) => !chordOverrides.has(combos[index]));
+                if (remaining.length !== bindings.length) {
+                    saveList.set(id, {
+                        key,
+                        bind: JSON.stringify(bindings),
+                        remaining: JSON.stringify(remaining),
+                        schema_id: settings.schema_id,
+                    });
+                }
+                if (remaining.length !== current.length || remaining.some((stroke, i) => stroke !== current[i]))
+                    changes.push({ settings, key, remaining });
+            }
+        }
 
-        conflicts.forEach(c => {
-            // get current value
-            const keybind = settings.get_value(c);
-            saveList.set(c, {
-                bind: JSON.stringify(keybind.deep_unpack()),
-                schema_id: settings.schema_id,
-            });
-
-            // now disable conflict
-            disableAll.push(() => settings.set_value(c, new GLib.Variant('as', [])));
-        });
+        if (changes.length)
+            saveOverrides(new Map([...previous, ...saveList]));
+        changes.forEach(({ settings, key, remaining }) => settings.set_strv(key, remaining));
+        saveOverrides(saveList);
+        return [...saveList.values()].some(({ key }) => key === checkKey);
+    } finally {
+        _overriddingConflicts = false;
     }
-
-    // save override list
-    saveOverrides(saveList);
-
-    // now disable all conflicts
-    disableAll.forEach(d => d());
-    _overriddingConflicts = false;
-
-    return checkKey ? saveList.has(checkKey) : false;
 }
 
 /**
- * Update overrides to their current keybinds.
+ * Preserve settings edits made while PaperWM was unavailable to restore them.
  */
 export function updateOverrides() {
-    let saveList = getSavedOverrides();
-    saveList.forEach((saved, key) => {
+    const saveList = getSavedOverrides();
+    for (const [id, saved] of saveList) {
         const settings = getConflictSettings().find(s => s.schema_id === saved.schema_id);
-        if (settings) {
-            const newKeybind = settings.get_value(key).deep_unpack();
-            if (Array.isArray(newKeybind) && newKeybind.length === 0) {
-                return;
-            }
+        if (!settings)
+            continue;
 
-            saveList.set(key, {
-                bind: JSON.stringify(newKeybind),
-                schema_id: settings.schema_id,
-            });
-        }
-    });
-
-    // save override list
+        const current = settings.get_strv(saved.key ?? id);
+        if (JSON.stringify(current) !== (saved.remaining ?? '[]'))
+            saveList.delete(id);
+    }
     saveOverrides(saveList);
 }
 
-/**
- * Restores previously overridden conflicts.
- */
 export function restoreConflicts() {
-    let saveList = getSavedOverrides();
-    const toRemove = [];
-    saveList.forEach((saved, key) => {
+    const saveList = getSavedOverrides();
+    for (const [id, saved] of saveList) {
         const settings = getConflictSettings().find(s => s.schema_id === saved.schema_id);
-        if (settings) {
-            const keybind = JSON.parse(saved.bind);
-            toRemove.push({ key, remove: () => settings.set_value(key, new GLib.Variant('as', keybind)) });
-        }
-    });
+        if (!settings)
+            continue;
 
-    // now remove retored keybinds from list
-    toRemove.forEach(r => {
-        r.remove();
-        saveList.delete(r.key);
-    });
+        settings.set_strv(saved.key ?? id, JSON.parse(saved.bind));
+        saveList.delete(id);
+    }
     saveOverrides(saveList);
 }
 
