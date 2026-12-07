@@ -14,6 +14,8 @@ import * as ChordKeybindings from './chordKeybindings.js';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import * as CommandPalette from './commandPalette.js';
+
 /**
    The currently used modules
      - tiling is the main module, responsible for tiling and workspaces
@@ -52,6 +54,7 @@ export default class PaperWM extends Extension {
         Utils, Settings, Patches,
         Gestures, Keybindings, ChordKeybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
         Workspace, Tiling, Topbar, App, Grab,
+        CommandPalette,
     ];
 
     #userStylesheet = null;
