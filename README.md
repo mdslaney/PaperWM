@@ -81,7 +81,7 @@ Most keybindings will grab the keyboard while <kbd>Super</kbd> is held down, onl
 
 All PaperWM keybinds can be changed (and disabled) via PaperWM extension settings, which can be accessed through [`Extensions`](https://apps.gnome.org/Extensions/) ⟶ `PaperWM` ⟶ `Settings`.
 
-#### Chorded shortcuts
+### Chorded shortcuts
 
 Expand an action in **Preferences → Keybindings** and choose **Add chord**.
 Press the strokes in sequence, then save. For example, record

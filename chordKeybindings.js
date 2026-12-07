@@ -88,9 +88,13 @@ function rawModifiers(mask) {
 }
 
 function queueRefresh() {
+    scheduleRefresh(GLib.PRIORITY_DEFAULT_IDLE - 1);
+}
+
+function scheduleRefresh(priority) {
     if (refreshId)
         return;
-    refreshId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE - 1, () => {
+    refreshId = GLib.idle_add(priority, () => {
         refreshId = null;
         refresh();
         return GLib.SOURCE_REMOVE;
@@ -158,7 +162,12 @@ function refresh() {
         display.ungrab_accelerator(grab.id);
         grabs.delete(combo);
     }
-    Settings.setChordOverrides(requested);
+    if (Settings.setChordOverrides(requested)) {
+        // Mutter applies its GSettings accelerator changes on an idle source.
+        // Wait until after that source has rebuilt its keybinding table.
+        scheduleRefresh(GLib.PRIORITY_LOW);
+        return;
+    }
 
     for (const [combo, prefix] of prefixes) {
         const current = grabs.get(combo);

@@ -247,9 +247,10 @@ export function changingOverrides() {
 
 export function setChordOverrides(overrides) {
     if (overrides.size === chordOverrides.size && [...overrides].every(combo => chordOverrides.has(combo)))
-        return;
+        return false;
     chordOverrides = new Set(overrides);
     overrideConflicts();
+    return true;
 }
 
 export function getChordPrefixConflicts(rootSettings = gsettings, parse = accelerator_parse) {
@@ -281,7 +282,7 @@ export function getChordPrefixConflicts(rootSettings = gsettings, parse = accele
 }
 
 export function conflictKeyChanged(settings, key) {
-    if (_overriddingConflicts)
+    if (_overriddingConflicts || settings.get_value(key).get_type_string() !== 'as')
         return;
 
     // Keep external shortcut edits, including explicit removal of a binding.
@@ -304,7 +305,7 @@ export function overrideConflicts(checkKey = null) {
 
     _overriddingConflicts = true;
     try {
-        restoreConflicts();
+        const previous = getSavedOverrides();
         const native = generateKeycomboMap(keybindSettings);
         const saveList = new Map();
         const changes = [];
@@ -315,26 +316,31 @@ export function overrideConflicts(checkKey = null) {
                 if (value.get_type_string() !== 'as')
                     continue;
 
-                const bindings = value.deep_unpack();
+                const id = `${settings.schema_id}:${key}`;
+                const saved = previous.get(id) ?? previous.get(key);
+                const current = value.deep_unpack();
+                const bindings = saved?.schema_id === settings.schema_id ? JSON.parse(saved.bind) : current;
                 const combos = bindings.map(stroke => keystrToKeycombo(stroke));
                 const remaining = combos.some(combo => native[combo]) ? [] :
                     bindings.filter((_stroke, index) => !chordOverrides.has(combos[index]));
-                if (remaining.length === bindings.length)
-                    continue;
-
-                saveList.set(`${settings.schema_id}:${key}`, {
-                    key,
-                    bind: JSON.stringify(bindings),
-                    remaining: JSON.stringify(remaining),
-                    schema_id: settings.schema_id,
-                });
-                changes.push({ settings, key, remaining });
+                if (remaining.length !== bindings.length) {
+                    saveList.set(id, {
+                        key,
+                        bind: JSON.stringify(bindings),
+                        remaining: JSON.stringify(remaining),
+                        schema_id: settings.schema_id,
+                    });
+                }
+                if (remaining.length !== current.length || remaining.some((stroke, i) => stroke !== current[i]))
+                    changes.push({ settings, key, remaining });
             }
         }
 
-        saveOverrides(saveList);
+        if (changes.length)
+            saveOverrides(new Map([...previous, ...saveList]));
         changes.forEach(({ settings, key, remaining }) => settings.set_strv(key, remaining));
-        return changes.some(({ key }) => key === checkKey);
+        saveOverrides(saveList);
+        return [...saveList.values()].some(({ key }) => key === checkKey);
     } finally {
         _overriddingConflicts = false;
     }
