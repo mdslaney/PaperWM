@@ -51,7 +51,8 @@ export default class PaperWM extends Extension {
     modules = [
         Utils, Settings, Patches,
         Gestures, Keybindings, LiveAltTab, Navigator, Stackoverlay, Scratch,
-        Workspace, Tiling, Topbar, App, Grab, CommandPalette,
+        Workspace, Tiling, Topbar, App, Grab,
+        CommandPalette,
     ];
 
     #userStylesheet = null;

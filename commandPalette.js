@@ -30,17 +30,23 @@ export function disable() {
     signals = null;
 }
 
-function show(window, space) {
+function show(window, space, { binding }) {
     if (palette)
         return;
 
-    const monitor = window && Main.layoutManager.monitors[window.get_monitor()] || space.monitor;
+    // Mutter passes no window for global keybindings.
+    if (!binding?.explicit)
+        window = Keybindings.captureContext().window;
+
+    const monitor = Main.layoutManager.monitors[window?.get_monitor()] ?? space?.monitor;
+    if (!monitor)
+        return;
     const workArea = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
     const actor = new St.BoxLayout({
         vertical: true,
         reactive: true,
         style_class: 'popup-menu-content paperwm-command-palette',
-        width: Math.min(workArea.width - 32, 620),
+        width: Math.max(1, Math.min(workArea.width - 32, 620)),
     });
     const entry = new St.Entry({
         can_focus: true,
@@ -93,11 +99,20 @@ function show(window, space) {
 
     palette = {
         actor, entry, list, scroll, empty, grab, context, commands,
+        adjustment: scroll.vadjustment ?? scroll.get_vscroll_bar().get_adjustment(),
         maxHeight: Math.round(workArea.height * 0.58),
         rows: [], selected: -1,
     };
     if (grab.is_revoked)
         palette.revoked = grab.connect('notify::revoked', close);
+    if (window) {
+        palette.windowClosed = window.connect('unmanaged', () => {
+            window.disconnect(palette.windowClosed);
+            palette.windowClosed = null;
+            context.window = null;
+            render();
+        });
+    }
     actor.connect('captured-event', onEvent);
     entry.clutter_text.connect('text-changed', render);
     render();
@@ -107,10 +122,12 @@ function show(window, space) {
 function close() {
     if (!palette)
         return;
-    const { actor, grab, revoked } = palette;
+    const { actor, grab, revoked, context, windowClosed } = palette;
     palette = null;
     if (revoked)
         grab.disconnect(revoked);
+    if (windowClosed)
+        context.window.disconnect(windowClosed);
     Main.popModal(grab);
     actor.destroy();
 }
@@ -156,7 +173,7 @@ function onEvent(_actor, event) {
 }
 
 function render() {
-    const { entry, list, scroll, empty, commands, context, maxHeight } = palette;
+    const { entry, list, scroll, empty, commands, context, maxHeight, adjustment } = palette;
     list.destroy_all_children();
     palette.selected = -1;
     palette.rows = findCommands(commands, entry.text).map(command => {
@@ -190,12 +207,12 @@ function render() {
     empty.visible = palette.rows.length === 0;
     scroll.visible = palette.rows.length > 0;
     scroll.height = Math.min(maxHeight, list.get_preferred_height(scroll.width)[1]);
-    scroll.vadjustment.value = 0;
+    adjustment.value = 0;
     selectNext(1);
 }
 
 function selectNext(direction) {
-    const { rows, selected, scroll } = palette;
+    const { rows, selected, adjustment } = palette;
     let index = selected;
     do {
         index += direction;
@@ -208,7 +225,7 @@ function selectNext(direction) {
     row.add_style_pseudo_class('selected');
     palette.selected = index;
     const allocation = row.get_allocation_box();
-    scroll.vadjustment.clamp_page(allocation.y1, allocation.y2);
+    adjustment.clamp_page(allocation.y1, allocation.y2);
 }
 
 function formatShortcut(shortcut) {
