@@ -53,7 +53,8 @@ export function recordChord(parent, settings, rootSettings, model, acceleratorPa
             return;
 
         const firstCombo = keyCombo(strokes[0]);
-        const existing = [...model].flatMap(binding => [...binding.combos]
+        const bindings = Array.from({ length: model.get_n_items() }, (_, index) => model.get_item(index));
+        const existing = bindings.flatMap(binding => [...binding.combos]
             .filter(combo => !combo.disabled)
             .map(combo => ({ shortcut: combo.source ?? combo.keystr, action: binding.description })));
 
