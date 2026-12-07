@@ -81,7 +81,12 @@ function rawModifiers(mask) {
         try {
             result |= Keybindings.devirtualizeMask(virtual) & 0xff;
         } catch {
-            // This virtual modifier is missing from the current keymap.
+            // Newer Clutter versions no longer expose virtual modifier mapping.
+            // Super normally uses the physical Mod4 bit in the event state.
+            if (virtual === Clutter.ModifierType.SUPER_MASK)
+                result |= Clutter.ModifierType.MOD4_MASK;
+            else
+                result |= virtual;
         }
     }
     return result;
@@ -208,7 +213,7 @@ function begin(prefix) {
     if (pending)
         return;
 
-    const actor = new St.Widget();
+    const actor = new St.Widget({ reactive: true, can_focus: true });
     Main.uiGroup.add_child(actor);
     const grab = Main.pushModal(actor);
     if (!grab || grab.is_revoked?.() ||
