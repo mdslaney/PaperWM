@@ -98,6 +98,7 @@ export function registerMinimapAction(name, handler) {
 
 
 let signals, actions, nameMap, actionIdMap, keycomboMap;
+const actionWatchers = new Set();
 export function setupActions(settings) {
     signals = new Utils.Signals();
     actions = [];
@@ -441,8 +442,19 @@ export function registerAction(actionName, handler, options) {
     actions.push(action);
     if (actionName)
         nameMap[actionName] = action;
+    notifyActionWatchers();
 
     return action;
+}
+
+export function watchActions(callback) {
+    actionWatchers.add(callback);
+    return () => actionWatchers.delete(callback);
+}
+
+function notifyActionWatchers() {
+    for (const callback of actionWatchers)
+        callback();
 }
 
 export function listActions() {
@@ -495,6 +507,12 @@ export function invokeAction(action, context = captureContext()) {
     return true;
 }
 
+export function registerNativeAction(name, settings, handler) {
+    const action = registerAction(name, handler, { settings });
+    enableAction(action);
+    return action;
+}
+
 export function registerDynamicAction(name, label, handler, options = {}) {
     const action = registerAction(name, handler, { ...options, label, dynamic: true });
     queueDynamicGrabs();
@@ -508,6 +526,7 @@ export function unregisterDynamicAction(action) {
     actions.splice(index, 1);
     delete nameMap[action.name];
     queueDynamicGrabs();
+    notifyActionWatchers();
 }
 
 export function singleStrokeBindings() {
@@ -636,6 +655,7 @@ export function bindkey(keystr, actionName = null, handler = null, options = {})
             `Tried to bind ${keystr} to ${actionName}\n${message}`);
     }
 
+    notifyActionWatchers();
     return action.id;
 }
 
@@ -648,7 +668,10 @@ export function unbindkey(actionIdOrKeystr) {
         actionId = actionIdOrKeystr;
     }
 
-    disableAction(actionIdMap[actionId]);
+    const action = actionIdMap[actionId];
+    if (action)
+        disableAction(action);
+    notifyActionWatchers();
 }
 
 export function devirtualizeMask(gdkVirtualMask) {
