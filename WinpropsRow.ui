@@ -139,7 +139,7 @@
                           <object class="GtkLabel">
                             <property name="focusable">False</property>
                             <property name="hexpand">1</property>
-                            <property name="label" translatable="yes">Open on scratch layer</property>
+                            <property name="label" translatable="yes">Scratch layer</property>
                             <property name="xalign">0</property>
                             <layout>
                               <property name="column">0</property>
@@ -148,7 +148,7 @@
                           </object>
                         </child>
                         <child>
-                          <object class="GtkSwitch" id="scratchLayer">
+                          <object class="GtkComboBoxText" id="scratchLayer">
                             <layout>
                               <property name="column">1</property>
                               <property name="row">0</property>

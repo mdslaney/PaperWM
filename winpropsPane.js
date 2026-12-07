@@ -33,6 +33,7 @@ export const WinpropsPane = GObject.registerClass({
         this._expandedRow = null;
         this.rows = [];
         this.workspaces = [];
+        this.layers = [];
     }
 
     addWinprops(winprops) {
@@ -43,6 +44,11 @@ export const WinpropsPane = GObject.registerClass({
 
     setWorkspaces(workspaces) {
         this.workspaces = workspaces;
+    }
+
+    setScratchLayers(layers) {
+        this.layers = layers;
+        this.rows.forEach(row => row.setScratchLayers(layers));
     }
 
     _removeRow(row) {
@@ -67,6 +73,7 @@ export const WinpropsPane = GObject.registerClass({
     _createRow(winprop) {
         let wp = winprop ?? { wm_class: '' };
         const row = new WinpropsRow({ winprop: wp, workspaces: this.workspaces });
+        row.setScratchLayers(this.layers);
         this.rows.push(row);
         row.connect('notify::expanded', row => this._onRowExpanded(row));
         row.connect('row-deleted', row => this._removeRow(row));
@@ -160,20 +167,18 @@ export const WinpropsRow = GObject.registerClass({
             this.emit('changed');
         });
 
-        this._scratchLayer.set_active(this.winprop.scratch_layer ?? false);
-        this._scratchLayer.connect('state-set', () => {
-            let isActive = this._scratchLayer.get_active();
-            this.winprop.scratch_layer = isActive;
-
-            // if is active then disable the preferredWidth input
-            this._preferredWidth.set_sensitive(!isActive);
-
+        this._scratchLayer.connect('changed', () => {
+            if (this._reloadingLayers)
+                return;
+            const index = this._scratchLayer.get_active();
+            this.winprop.scratch_layer = index === 1 || (index >= 2 && this._layers[index - 2]);
+            this._preferredWidth.set_sensitive(index === 0);
+            this._setDescLabel();
             this.emit('changed');
         });
 
         this._preferredWidth.set_text(this.winprop.preferredWidth ?? '');
-        // if scratchLayer is active then users can't edit preferredWidth
-        this._preferredWidth.set_sensitive(!this.winprop.scratch_layer ?? true);
+        this._preferredWidth.set_sensitive(!this.winprop.scratch_layer);
 
         this._preferredWidth.connect('changed', () => {
             // if has value, needs to be valid (have a value or unit)
@@ -228,6 +233,24 @@ export const WinpropsRow = GObject.registerClass({
         });
 
         this._updateState();
+    }
+
+    setScratchLayers(layers) {
+        this._reloadingLayers = true;
+        this._layers = layers;
+        this._scratchLayer.remove_all();
+        this._scratchLayer.append_text('Tiled');
+        this._scratchLayer.append_text('Default scratch layer');
+        layers.forEach(layer => this._scratchLayer.append_text(layer));
+
+        const saved = this.winprop.scratch_layer;
+        const layer = layers.indexOf(saved);
+        if (typeof saved === 'string' && layer === -1)
+            this.winprop.scratch_layer = true;
+        this._scratchLayer.set_active(layer >= 0 ? layer + 2 : Number(Boolean(saved)));
+        this._preferredWidth.set_sensitive(!saved);
+        this._setDescLabel();
+        this._reloadingLayers = false;
     }
 
     /**
@@ -299,7 +322,8 @@ export const WinpropsRow = GObject.registerClass({
 
     _setAccelLabel() {
         if (this.winprop.scratch_layer ?? false) {
-            return 'scratch layer';
+            return typeof this.winprop.scratch_layer === 'string'
+                ? `scratch layer ${this.winprop.scratch_layer}` : 'scratch layer';
         }
         else if (this.winprop.preferredWidth ?? false) {
             return 'preferred width';

@@ -758,6 +758,11 @@
         <summary>Sets the animation when exiting GNOME overview and ensuring selected window is in view. 0:NONE, 1:TRANSLATE, 2:FADE</summary>
     </key>
 
+    <key type="as" name="scratch-layers">
+        <default>[]</default>
+        <summary>IDs of named scratch layers</summary>
+    </key>
+
     <key type="as" name="winprops">
         <default><![CDATA[[]]]></default>
         <summary>Array of winprops as (JSON) string objects</summary>

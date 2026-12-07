@@ -4151,7 +4151,7 @@ export function insertWindow(metaWindow, options = {}) {
             focusWindow = mru[1];
         }
 
-        let addToScratch = false;
+        let scratchLayer = false;
 
         let winprop = Settings.find_winprop(metaWindow);
         if (winprop) {
@@ -4160,7 +4160,7 @@ export function insertWindow(metaWindow, options = {}) {
             }
             if (winprop.scratch_layer) {
                 console.debug("#winprops", `Move ${metaWindow?.title} to scratch`);
-                addToScratch = true;
+                scratchLayer = winprop.scratch_layer;
             }
 
             // pass winprop properties to metaWindow
@@ -4182,9 +4182,9 @@ export function insertWindow(metaWindow, options = {}) {
             }
         }
 
-        if (addToScratch) {
+        if (scratchLayer) {
             connectSizeChanged();
-            Scratch.makeScratch(metaWindow);
+            Scratch.makeScratch(metaWindow, scratchLayer);
             activateWindowAfterRendered(actor, metaWindow);
             return;
         }
@@ -5166,7 +5166,8 @@ export function activateLastWindow(_mw, space) {
  */
 function activateWindowAfterRendered(actor, mw) {
     callbackOnActorShow(actor, () => {
-        Main.activateWindow(mw);
+        if (!mw.minimized)
+            Main.activateWindow(mw);
     });
 }
 
