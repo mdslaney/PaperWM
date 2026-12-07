@@ -81,6 +81,21 @@ Most keybindings will grab the keyboard while <kbd>Super</kbd> is held down, onl
 
 All PaperWM keybinds can be changed (and disabled) via PaperWM extension settings, which can be accessed through [`Extensions`](https://apps.gnome.org/Extensions/) ⟶ `PaperWM` ⟶ `Settings`.
 
+#### Chorded shortcuts
+
+Expand an action in **Preferences → Keybindings** and choose **Add chord**.
+Press the strokes in sequence, then save. For example, record
+<kbd>Super</kbd><kbd>M</kbd> followed by <kbd>↑</kbd> for **Move the active
+window to the above monitor**. GNOME may already use the first stroke.
+Preferences shows the conflicting GNOME action and lets you choose whether to
+use that prefix in PaperWM. GNOME regains that accelerator when its last chord
+is removed or PaperWM is disabled.
+
+With named scratch layers installed, you can use <kbd>Super</kbd><kbd>Shift</kbd><kbd>S</kbd>
+then <kbd>T</kbd> to move the focused window to layer `t`, and
+<kbd>Super</kbd><kbd>S</kbd> then <kbd>T</kbd> to toggle it. These examples
+require assigning the chords yourself.
+
 Window management and navigation is based around the three following concepts.
 
 ### Scrollable window tiling ###

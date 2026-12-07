@@ -5,6 +5,7 @@ import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
 import { AcceleratorParse } from './acceleratorparse.js';
+import { recordChord } from './prefsChord.js';
 
 import {
     KEYBINDINGS_SCHEMA, SUPPLEMENTAL_SHORTCUTS, readSupplemental, splitShortcut, writeSupplemental
@@ -550,9 +551,14 @@ export const KeybindingsModel = GObject.registerClass({
         this._actionToBinding = new Map();
     }
 
-    init(settings) {
+    init(settings, rootSettings) {
         this._settings = settings;
+        this.rootSettings = rootSettings;
         this.load();
+    }
+
+    get settings() {
+        return this._settings;
     }
 
     vfunc_get_item_type() {
@@ -968,6 +974,15 @@ const KeybindingsRow = GObject.registerClass({
         action.connect('activate', () => this.keybinding.reset());
         this._actionGroup.add_action(action);
 
+        action = new Gio.SimpleAction({ name: 'add-chord' });
+        action.connect('activate', () => {
+            recordChord(this.get_root(), this.keybindings.settings, this.keybindings.rootSettings,
+                this.keybindings, this.acceleratorParse, sequence => {
+                    this.keybinding.add(new Combo({ sequence }, this.acceleratorParse));
+                });
+        });
+        this._actionGroup.add_action(action);
+
         action = new Gio.SimpleAction({ name: 'add' });
         action.connect('activate', () => this.keybinding.add(new Combo({ placeholder: true },
             this.acceleratorParse)));
@@ -1112,7 +1127,7 @@ export const KeybindingsPane = GObject.registerClass({
         this._expandedRow = null;
 
         // send settings to model (which processes and creates rows)
-        this._model.init(this._settings);
+        this._model.init(this._settings, extension.getSettings());
     }
 
     setDynamicActions(section, definitions) {
