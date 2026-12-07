@@ -20,23 +20,29 @@ export function disable() {
     switcherSettings = null;
 }
 
-export function liveAltTab(meta_window, space, { _display, _screen, binding }) {
-    let tabPopup = new LiveAltTab(binding.is_reversed(), false);
-    tabPopup.show(binding.is_reversed(), binding.get_name(), binding.get_mask());
+function showSwitcher(space, binding, scratchOnly) {
+    const backward = binding.is_reversed();
+    const popup = new LiveAltTab(backward, scratchOnly, space, binding.explicit);
+    if (!popup.show(backward, binding.get_name(), binding.get_mask()))
+        popup.destroy();
 }
 
-export function liveAltTabScratch(meta_window, space, { _display, _screen, binding }) {
-    let tabPopup = new LiveAltTab(binding.is_reversed(), true);
-    tabPopup.show(binding.is_reversed(), binding.get_name(), binding.get_mask());
+export function liveAltTab(_window, space, { binding }) {
+    showSwitcher(space, binding, false);
+}
+
+export function liveAltTabScratch(_window, space, { binding }) {
+    showSwitcher(space, binding, true);
 }
 
 export const LiveAltTab = GObject.registerClass(
     class LiveAltTab extends AltTab.WindowSwitcherPopup {
-        _init(reverse, scratchOnly) {
+        _init(reverse, scratchOnly, space, explicit) {
             this.reverse = reverse;
             this.scratchOnly = scratchOnly;
-            this.space = Tiling.spaces.selectedSpace;
-            this.monitor = Tiling.spaces.selectedSpace.monitor;
+            this.space = space;
+            this.monitor = space.monitor;
+            this.explicit = explicit;
             super._init();
         }
 
@@ -58,6 +64,11 @@ export const LiveAltTab = GObject.registerClass(
             } else {
                 return tabList.concat(reverse ? scratch.reverse() : scratch);
             }
+        }
+
+        _resetNoModsTimeout() {
+            if (!this.explicit)
+                super._resetNoModsTimeout();
         }
 
         _initialSelection(backward, actionName) {
@@ -161,6 +172,8 @@ export const LiveAltTab = GObject.registerClass(
 
         _onDestroy() {
             super._onDestroy();
+            if (!this.fog)
+                return;
             console.debug('#preview', 'onDestroy', this.was_accepted);
             Easer.addEase(this.fog, {
                 time: Settings.prefs.animation_time,
@@ -176,6 +189,8 @@ export const LiveAltTab = GObject.registerClass(
             });
             let index = this.was_accepted ? this._selectedIndex : 0;
             let to = this._switcherList.windows[index];
+            if (!to?.get_compositor_private())
+                return;
             Tiling.focus_handler(to);
             let actor = to.get_compositor_private();
             if (this.was_accepted) {

@@ -162,7 +162,7 @@ class ActionDispatcher {
     }
 
     _keyPressEvent(_actor, event) {
-        if (!this._modifierMask) {
+        if (!this._explicit && !this._modifierMask) {
             this._modifierMask = primaryModifier(event.get_state());
         }
         let keysym = event.get_key_symbol();
@@ -176,6 +176,14 @@ class ActionDispatcher {
         })) {
             return Clutter.EVENT_STOP;
         }
+
+        if (this._explicit && [Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_Escape].includes(keysym)) {
+            this._endKey = event.get_key_code();
+            this._endAccepts = keysym !== Clutter.KEY_Escape;
+            return Clutter.EVENT_STOP;
+        }
+        if (this._endKey)
+            return Clutter.EVENT_STOP;
 
         // Popping the modal on keypress doesn't work properly, as the release
         // event will leak to the active window. To work around this we initate
@@ -195,6 +203,18 @@ class ActionDispatcher {
     }
 
     _keyReleaseEvent(_actor, event) {
+        if (this._explicit) {
+            if (this._endKey === event.get_key_code()) {
+                if (this._endAccepts)
+                    this._finish(event.get_time());
+                else
+                    dismissDispatcher(DispatcherMode.KEYBOARD);
+                return Clutter.EVENT_STOP;
+            }
+            this.keyReleaseCallbacks.forEach(callback => callback());
+            return Clutter.EVENT_STOP;
+        }
+
         if (this._destroy) {
             dismissDispatcher(DispatcherMode.KEYBOARD);
         }
@@ -213,10 +233,14 @@ class ActionDispatcher {
         return Clutter.EVENT_STOP;
     }
 
-    _doAction(mutterActionId) {
-        let action = Keybindings.byId(mutterActionId);
-        let space = Tiling.spaces.selectedSpace;
-        let metaWindow = space.selectedWindow;
+    invoke(action, space, metaWindow) {
+        this._explicit = true;
+        this._modifierMask = 0;
+        this._doAction(Meta.KeyBindingAction.NONE, action, space, metaWindow);
+    }
+
+    _doAction(mutterActionId, action = Keybindings.byId(mutterActionId),
+        space = Tiling.spaces.selectedSpace, metaWindow = space.selectedWindow) {
         const nav = getNavigator();
 
         if (mutterActionId === Meta.KeyBindingAction.MINIMIZE) {
@@ -253,7 +277,8 @@ class ActionDispatcher {
     _finish(_timestamp) {
         let nav = getNavigator();
         nav.accept();
-        !this._destroy && nav.destroy();
+        if (!this._destroy)
+            nav.destroy();
         dismissDispatcher(DispatcherMode.KEYBOARD);
         let space = Tiling.spaces.selectedSpace;
         let metaWindow = space.selectedWindow;
@@ -282,9 +307,9 @@ class ActionDispatcher {
         this.actor.reactive = false;
         this.signals.destroy();
         this.signals = null;
-        // We have already destroyed the navigator
-        getNavigator().destroy();
+        const activeNavigator = navigator;
         dispatcher = null;
+        activeNavigator?.destroy?.();
     }
 }
 
@@ -392,6 +417,9 @@ class NavigatorClass {
     }
 
     destroy() {
+        if (this._destroying)
+            return;
+        this._destroying = true;
         this.minimaps.forEach(m => {
             if (typeof  m === 'number') {
                 Utils.timeout_remove(m);
@@ -423,7 +451,7 @@ class NavigatorClass {
         if (!this.was_accepted) {
             // Abort the navigation
             this.space = from;
-            if (this.startWindow && this._startWindow.get_compositor_private())
+            if (this._startWindow?.get_compositor_private())
                 selected = this._startWindow;
             else
                 selected = display.focus_window;
@@ -505,6 +533,8 @@ export function getNavigator() {
 export function finishNavigation(force = true) {
     if (navigator) {
         navigator.finish(force);
+        if (force)
+            dismissDispatcher(DispatcherMode.KEYBOARD);
     }
 }
 
@@ -536,7 +566,7 @@ export function dismissDispatcher(mode) {
         return;
     }
 
-    dispatcher.mode ^= mode;
+    dispatcher.mode &= ~mode;
     if (dispatcher.mode === DispatcherMode.NONE) {
         dispatcher.destroy();
     }
@@ -545,4 +575,8 @@ export function dismissDispatcher(mode) {
 export function preview_navigate(meta_window, space, { _display, _screen, binding }) {
     let tabPopup = getActionDispatcher(DispatcherMode.KEYBOARD);
     tabPopup.show(binding.is_reversed(), binding.get_name(), binding.get_mask());
+}
+
+export function invokeAction(action, space, metaWindow) {
+    getActionDispatcher(DispatcherMode.KEYBOARD).invoke(action, space, metaWindow);
 }

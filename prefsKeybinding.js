@@ -6,9 +6,11 @@ import Gtk from 'gi://Gtk';
 
 import { AcceleratorParse } from './acceleratorparse.js';
 
-const _ = s => s;
+import {
+    KEYBINDINGS_SCHEMA, SUPPLEMENTAL_SHORTCUTS, readSupplemental, splitShortcut, writeSupplemental
+} from './shortcutSettings.js';
 
-const KEYBINDINGS_KEY = 'org.gnome.shell.extensions.paperwm.keybindings';
+const _ = s => s;
 
 const sections = {
     windows: 'Windows',
@@ -172,7 +174,7 @@ function isValidBinding(combo) {
 }
 
 function isEmptyBinding(combo) {
-    return combo.keyval === 0 && combo.mods === 0 && combo.keycode === 0;
+    return combo.disabled;
 }
 
 const Combo = GObject.registerClass({
@@ -226,6 +228,13 @@ const Combo = GObject.registerClass({
             GObject.ParamFlags.READABLE,
             false
         ),
+        sequence: GObject.ParamSpec.string(
+            'sequence',
+            'Sequence',
+            'Shortcut strokes',
+            GObject.ParamFlags.READWRITE | GObject.ParamFlags.CONSTRUCT_ONLY,
+            null
+        ),
         placeholder: GObject.ParamSpec.boolean(
             'placeholder',
             'Placeholder',
@@ -235,9 +244,10 @@ const Combo = GObject.registerClass({
         ),
     },
 }, class Combo extends GObject.Object {
-    _init(params, acceleratorParse) {
+    _init(params, acceleratorParse, source) {
         super._init(params);
         this.acceleratorParse = acceleratorParse;
+        this.source = source;
     }
 
     get keycode() {
@@ -257,21 +267,23 @@ const Combo = GObject.registerClass({
     }
 
     get keystr() {
-        if (this.disabled)
-            return '';
-        else
-            return Gtk.accelerator_name(this.keyval, this.mods);
+        if (this.sequence)
+            return this.sequence;
+        return this.disabled ? '' : Gtk.accelerator_name(this.keyval, this.mods);
     }
 
     get label() {
-        if (this.disabled)
-            return _('Disabled');
-        else
-            return Gtk.accelerator_get_label(this.keyval, this.mods);
+        if (this.sequence) {
+            return splitShortcut(this.sequence).map(stroke => {
+                const [ok, key, mask] = this.acceleratorParse.accelerator_parse(stroke);
+                return ok ? Gtk.accelerator_get_label(key, mask) : stroke;
+            }).join('  →  ');
+        }
+        return this.disabled ? _('Disabled') : Gtk.accelerator_get_label(this.keyval, this.mods);
     }
 
     get disabled() {
-        return !this.keyval && !this.mods;
+        return !this.sequence && !this.keyval && !this.mods;
     }
 
     toString() {
@@ -337,11 +349,12 @@ const Keybinding = GObject.registerClass({
         changed: {},
     },
 }, class Keybinding extends GObject.Object {
-    _init(params = {}, settings, acceleratorParse) {
+    _init(params = {}, settings, acceleratorParse, description) {
         super._init(params);
         this._settings = settings;
         this.acceleratorParse = acceleratorParse;
-        this._description = _(this._settings.settings_schema.get_key(this.action).get_summary());
+        this.native = this._settings.settings_schema.has_key(this.action);
+        this._description = description ?? _(this._settings.settings_schema.get_key(this.action).get_summary());
 
         this._combos = new Gio.ListStore();
         this._combos.connect('items-changed', (_, position, removed, added) => {
@@ -349,8 +362,17 @@ const Keybinding = GObject.registerClass({
             this.notify('label');
         });
 
-        this._settings.connect(`changed::${this.action}`, () => this._load());
-        GLib.idle_add(0, () => this._load());
+        this._settingsSignals = [
+            this._settings.connect(`changed::${SUPPLEMENTAL_SHORTCUTS}`, () => this._load()),
+        ];
+        if (this.native)
+            this._settingsSignals.push(this._settings.connect(`changed::${this.action}`, () => this._load()));
+        this._load();
+    }
+
+    disconnectSettings() {
+        this._settingsSignals.forEach(id => this._settings.disconnect(id));
+        this._settingsSignals = [];
     }
 
     get description() {
@@ -366,7 +388,7 @@ const Keybinding = GObject.registerClass({
         if (labels.length === 0) {
             label = _('Disabled');
         } else {
-            label = labels.join(', ');
+            label = GLib.markup_escape_text(labels.join(', '), -1);
         }
 
         if (this.modified) {
@@ -381,7 +403,8 @@ const Keybinding = GObject.registerClass({
     }
 
     get modified() {
-        return this._settings.get_user_value(this.action) !== null;
+        return (this.native && this._settings.get_user_value(this.action) !== null) ||
+            readSupplemental(this._settings).has(this.action);
     }
 
     get enabled() {
@@ -434,13 +457,15 @@ const Keybinding = GObject.registerClass({
     }
 
     disable() {
-        this._settings.set_strv(this.action, ['']);
+        if (this.native)
+            this._settings.set_strv(this.action, ['']);
+        writeSupplemental(this._settings, this.action, []);
     }
 
     reset() {
-        if (this._settings.get_user_value(this.action)) {
+        if (this.native)
             this._settings.reset(this.action);
-        }
+        writeSupplemental(this._settings, this.action, []);
     }
 
     find(combo) {
@@ -453,32 +478,36 @@ const Keybinding = GObject.registerClass({
     }
 
     _load() {
-        const keystrs = this._settings.get_strv(this.action) || [];
-        let combos = keystrs
-            .map(this._translateAboveTab)
-            .map(keystr => {
-                if (keystr !== '')
-                    return this.acceleratorParse.accelerator_parse(keystr);
-                else
-                    return [true, 0, 0];
-            })
-            .map(([, keyval, mods]) => new Combo({ keyval, mods }, this.acceleratorParse));
+        const native = this.native ? this._settings.get_strv(this.action).filter(Boolean) : [];
+        const supplemental = readSupplemental(this._settings).get(this.action) ?? [];
+        const combos = [...native, ...supplemental].map(keystr => {
+            if (splitShortcut(keystr).length > 1)
+                return new Combo({ sequence: keystr }, this.acceleratorParse);
+            const [, keyval, mods] = this.acceleratorParse.accelerator_parse(this._translateAboveTab(keystr));
+            return new Combo({ keyval, mods }, this.acceleratorParse, keystr);
+        });
 
-        if (combos.length === 0) {
+        if (combos.length === 0)
             combos.push(new Combo({}, this.acceleratorParse));
-        }
 
+        const previous = [...this.combos].map(combo => combo.keystr);
+        this.notify('label');
+        if (previous.length === combos.length && combos.every((combo, i) => combo.keystr === previous[i]))
+            return;
         this.combos.splice(0, this.combos.get_n_items(), combos);
     }
 
     _store() {
-        let filtered = [...this.combos]
-            .filter(c => !isEmptyBinding(c))
-            .map(c => c.keystr);
-        if (filtered.length === 0) {
-            filtered = [''];
+        const shortcuts = [...this.combos].filter(combo => !combo.disabled).map(combo => combo.source ?? combo.keystr);
+        const supplemental = this.native ? shortcuts.filter(keystr => splitShortcut(keystr).length > 1) : shortcuts;
+        if (this.native) {
+            const native = shortcuts.filter(keystr => splitShortcut(keystr).length === 1);
+            const oldNative = this._settings.get_strv(this.action).filter(Boolean);
+            if (native.length !== oldNative.length || native.some((keystr, i) => keystr !== oldNative[i]))
+                this._settings.set_strv(this.action, native.length ? native : ['']);
         }
-        this._settings.set_strv(this.action, filtered);
+
+        writeSupplemental(this._settings, this.action, supplemental);
     }
 
     _translateAboveTab(keystr) {
@@ -569,7 +598,30 @@ export const KeybindingsModel = GObject.registerClass({
         this._model.splice(0, this._model.get_n_items(), bindings);
     }
 
-    _updateCollisions(position, removed, added) {
+    setDynamicActions(section, definitions) {
+        const desired = new Set(definitions.map(({ id }) => id));
+        for (const binding of [...this._model]) {
+            if (binding.native || binding.section !== section || desired.has(binding.action))
+                continue;
+            const [, index] = this._model.find(binding);
+            binding.disconnectSettings();
+            this._actionToBinding.delete(binding.action);
+            this._model.remove(index);
+        }
+
+        for (const { id, label } of definitions) {
+            if (this._actionToBinding.has(id))
+                continue;
+            const binding = new Keybinding({
+                section,
+                action: id,
+            }, this._settings, this.acceleratorParse, label);
+            this._actionToBinding.set(id, binding);
+            this._model.append(binding);
+        }
+    }
+
+    _updateCollisions() {
         let map = new Map();
         for (const binding of this._model) {
             for (const combo of binding.combos) {
@@ -579,6 +631,12 @@ export const KeybindingsModel = GObject.registerClass({
             }
         }
         let changed = new Set();
+        for (const [keystr, previous] of this.collisions) {
+            if (map.has(keystr))
+                continue;
+            previous.forEach(action => changed.add(action));
+            this.collisions.delete(keystr);
+        }
         for (const [keystr, actions] of map.entries()) {
             if (actions.size > 1) {
                 if (!this.collisions.has(keystr)) {
@@ -616,6 +674,7 @@ const ComboRow = GObject.registerClass({
         'placeholderPage',
         'editPage',
         'shortcutLabel',
+        'sequenceLabel',
         'deleteButton',
         'conflictButton',
         'conflictList',
@@ -655,7 +714,7 @@ const ComboRow = GObject.registerClass({
         let controller;
         controller = Gtk.EventControllerKey.new();
         controller.connect('key-pressed', (controller, keyval, keycode, state) => {
-            this._onKeyPressed(controller, keyval, keycode, state);
+            return this._onKeyPressed(controller, keyval, keycode, state);
         });
         this.add_controller(controller);
 
@@ -767,8 +826,11 @@ const ComboRow = GObject.registerClass({
         const event = controller.get_current_event();
         const isModifier = event.is_modifier();
 
+        if (isModifier)
+            return Gdk.EVENT_STOP;
+
         // Escape cancels
-        if (!isModifier && modmask === 0 && keyvalLower === Gdk.KEY_Escape) {
+        if (modmask === 0 && keyvalLower === Gdk.KEY_Escape) {
             this.editing = false;
             if (this.combo.placeholder) {
                 this.keybinding.remove(this.combo);
@@ -830,11 +892,16 @@ const ComboRow = GObject.registerClass({
             this._ungrabKeyboard();
 
             if (this._combo && !this._combo.disabled) {
-                this._shortcutLabel.accelerator = this._combo.keystr;
+                this._shortcutLabel.accelerator = this.combo.sequence ? '' : this.combo.keystr;
+                this._shortcutLabel.visible = !this.combo.sequence;
+                this._sequenceLabel.visible = Boolean(this.combo.sequence);
+                this._sequenceLabel.label = this.combo.sequence ? this.combo.label : '';
                 this._deleteButton.visible = true;
                 this._conflictButton.visible = this.collisions.length > 0;
             } else {
                 this._shortcutLabel.accelerator = '';
+                this._shortcutLabel.visible = true;
+                this._sequenceLabel.visible = false;
                 this._deleteButton.visible = false;
             }
         }
@@ -1024,7 +1091,7 @@ export const KeybindingsPane = GObject.registerClass({
     }
 
     init(extension) {
-        this._settings = extension.getSettings(KEYBINDINGS_KEY);
+        this._settings = extension.getSettings(KEYBINDINGS_SCHEMA);
         this.acceleratorParse = new AcceleratorParse();
         this._model = new KeybindingsModel({}, this.acceleratorParse);
 
@@ -1046,6 +1113,10 @@ export const KeybindingsPane = GObject.registerClass({
 
         // send settings to model (which processes and creates rows)
         this._model.init(this._settings);
+    }
+
+    setDynamicActions(section, definitions) {
+        this._model.setDynamicActions(section, definitions);
     }
 
     _createHeader(row, before) {

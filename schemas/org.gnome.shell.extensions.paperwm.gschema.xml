@@ -4,6 +4,11 @@
   <schema id="org.gnome.shell.extensions.paperwm.keybindings"
           path="/org/gnome/shell/extensions/paperwm/keybindings/">
 
+    <key type="a{sas}" name="supplemental-shortcuts">
+      <default>{}</default>
+      <summary>Shortcuts for dynamically registered actions and shortcut sequences</summary>
+    </key>
+
     <key type="as" name="new-window">
       <default><![CDATA[['<Super>Return', '<Super>n']]]></default>
       <summary>Open new window</summary>

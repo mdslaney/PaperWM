@@ -1,6 +1,9 @@
 .config
 TAGS
 
+# generated GSettings schema
+/schemas/gschemas.compiled
+
 # any generated extension zip
 paperwm@paperwm.github.com.zip
 

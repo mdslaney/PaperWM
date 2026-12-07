@@ -1,6 +1,11 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+
+import {
+    KEYBINDINGS_SCHEMA, SUPPLEMENTAL_SHORTCUTS, readSupplemental, splitShortcut
+} from './shortcutSettings.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -13,14 +18,14 @@ const Seat = (global.stage.get_context?.().get_backend() ??
     Clutter.get_default_backend()).get_default_seat();
 const display = global.display;
 
-const KEYBINDINGS_KEY = 'org.gnome.shell.extensions.paperwm.keybindings';
-
 let keybindSettings;
+let dynamicGrabs, dynamicRefresh;
 export function enable(extension) {
     // restore previous keybinds (in case failed to restore last time, e.g. gnome crash etc)
     Settings.updateOverrides();
 
-    keybindSettings = extension.getSettings(KEYBINDINGS_KEY);
+    keybindSettings = extension.getSettings(KEYBINDINGS_SCHEMA);
+    dynamicGrabs = new Map();
     setupActions(keybindSettings);
     signals.connect(display, 'accelerator-activated', (display, actionId, deviceId, timestamp) => {
         handleAccelerator(display, actionId, deviceId, timestamp);
@@ -28,15 +33,20 @@ export function enable(extension) {
     actions.forEach(enableAction);
     Settings.overrideConflicts();
 
-    let schemas = [...Settings.getConflictSettings(), extension.getSettings(KEYBINDINGS_KEY)];
+    let schemas = [...Settings.getConflictSettings(), keybindSettings];
     schemas.forEach(schema => {
         signals.connect(schema, 'changed', (settings, key) => {
+            if (key === SUPPLEMENTAL_SHORTCUTS) {
+                queueDynamicGrabs();
+                return;
+            }
             const numConflicts = Settings.conflictKeyChanged(settings, key);
             if (numConflicts > 0) {
                 Main.notifyError(
                     `PaperWM: overriding '${key}' keybind`,
                     `this Gnome Keybind will be restored when PaperWM is disabled`);
             }
+            queueDynamicGrabs();
         });
     });
 }
@@ -44,6 +54,11 @@ export function enable(extension) {
 export function disable() {
     signals.destroy();
     signals = null;
+    Utils.timeout_remove(dynamicRefresh);
+    dynamicRefresh = null;
+    for (const { id } of dynamicGrabs.values())
+        display.ungrab_accelerator(id);
+    dynamicGrabs = null;
     actions.forEach(disableAction);
     Settings.restoreConflicts();
 
@@ -86,7 +101,7 @@ let signals, actions, nameMap, actionIdMap, keycomboMap;
 export function setupActions(settings) {
     signals = new Utils.Signals();
     actions = [];
-    nameMap = {};     // mutter keybinding action name -> action
+    nameMap = Object.create(null); // action name and Mutter binding name -> action
     actionIdMap = {}; // actionID   -> action
     keycomboMap = {}; // keycombo   -> action
 
@@ -99,18 +114,18 @@ export function setupActions(settings) {
     registerAction('live-alt-tab-scratch-backward', LiveAltTab.liveAltTabScratch,
         { settings, mutterFlags: Meta.KeyBindingFlags.IS_REVERSED });
 
-    registerAction('move-monitor-right', () => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.RIGHT, true);
-    }, { settings });
-    registerAction('move-monitor-left', () => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.LEFT, true);
-    }, { settings });
-    registerAction('move-monitor-above', () => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.UP, true);
-    }, { settings });
-    registerAction('move-monitor-below', () => {
-        Tiling.spaces.switchMonitor(Meta.DisplayDirection.DOWN, true);
-    }, { settings });
+    registerAction('move-monitor-right', mw => {
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.RIGHT, true, true, mw);
+    }, { settings, requiresWindow: true });
+    registerAction('move-monitor-left', mw => {
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.LEFT, true, true, mw);
+    }, { settings, requiresWindow: true });
+    registerAction('move-monitor-above', mw => {
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.UP, true, true, mw);
+    }, { settings, requiresWindow: true });
+    registerAction('move-monitor-below', mw => {
+        Tiling.spaces.switchMonitor(Meta.DisplayDirection.DOWN, true, true, mw);
+    }, { settings, requiresWindow: true });
 
     registerAction('switch-monitor-right', () => {
         Tiling.spaces.switchMonitor(Meta.DisplayDirection.RIGHT, false);
@@ -187,7 +202,8 @@ export function setupActions(settings) {
         space.settings.set_boolean('show-position-bar', !value);
     });
 
-    registerNavigatorAction('take-window', Tiling.takeWindow);
+    registerAction('take-window', Tiling.takeWindow,
+        { settings, opensNavigator: true, requiresWindow: true });
 
     registerMinimapAction("switch-next", (mw, space) => space.switchLinear(1, false));
     registerMinimapAction("switch-previous", (mw, space) => space.switchLinear(-1, false));
@@ -429,6 +445,140 @@ export function registerAction(actionName, handler, options) {
     return action;
 }
 
+export function listActions() {
+    return actions.filter(action => action.name && action.handler);
+}
+
+export function actionLabel(action) {
+    const summary = action.options.settings?.settings_schema.get_key(action.name).get_summary();
+    return action.options.label ?? (summary ? _(summary) : action.name);
+}
+
+export function actionShortcuts(action) {
+    return [
+        ...action.options.settings?.get_strv(action.name) ?? [],
+        ...readSupplemental(keybindSettings).get(action.name) ?? [],
+        action.keystr,
+    ].filter(Boolean);
+}
+
+export function captureContext() {
+    return { window: display.focus_window, space: Tiling.spaces?.selectedSpace };
+}
+
+export function canInvoke(action, context) {
+    if (!actions?.includes(action) || !context.space ||
+        Tiling.spaces?.get(context.space.workspace) !== context.space)
+        return false;
+
+    const requiresWindow = action.options.requiresWindow ||
+        action.options.mutterFlags & Meta.KeyBindingFlags.PER_WINDOW;
+    return !requiresWindow || Boolean(context.window?.get_compositor_private());
+}
+
+export function invokeAction(action, context = captureContext()) {
+    if (!canInvoke(action, context))
+        return false;
+
+    const window = context.window?.get_compositor_private() ? context.window : null;
+    if (action.options.opensNavigator) {
+        Navigator.invokeAction(action, context.space, window);
+    } else {
+        const binding = {
+            get_name: () => action.mutterName ?? action.name,
+            get_mask: () => 0,
+            is_reversed: () => Boolean(action.options.mutterFlags & Meta.KeyBindingFlags.IS_REVERSED),
+            explicit: true,
+        };
+        action.handler(window, context.space, { display, binding });
+    }
+    return true;
+}
+
+export function registerDynamicAction(name, label, handler, options = {}) {
+    const action = registerAction(name, handler, { ...options, label, dynamic: true });
+    queueDynamicGrabs();
+    return action;
+}
+
+export function unregisterDynamicAction(action) {
+    const index = actions.indexOf(action);
+    if (index < 0)
+        return;
+    actions.splice(index, 1);
+    delete nameMap[action.name];
+    queueDynamicGrabs();
+}
+
+export function singleStrokeBindings() {
+    const bindings = new Set(Object.keys(Settings.generateKeycomboMap(keybindSettings)));
+    for (const keycombo of Object.keys(keycomboMap))
+        bindings.add(keycombo);
+    for (const keycombo of configuredDynamicBindings().keys())
+        bindings.add(keycombo);
+    return bindings;
+}
+
+function queueDynamicGrabs() {
+    if (dynamicRefresh)
+        return;
+    dynamicRefresh = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        dynamicRefresh = null;
+        refreshDynamicGrabs();
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+function configuredDynamicBindings() {
+    const reserved = Settings.generateKeycomboMap(keybindSettings);
+    const stored = readSupplemental(keybindSettings);
+    const desired = new Map();
+    for (const action of actions.filter(action => action.options.dynamic)) {
+        for (const shortcut of stored.get(action.name) ?? []) {
+            const strokes = splitShortcut(shortcut);
+            if (strokes.length !== 1)
+                continue;
+
+            const keycombo = Settings.keystrToKeycombo(strokes[0]);
+            if (keycombo === '0|0' || reserved[keycombo] || keycomboMap[keycombo] || desired.has(keycombo))
+                continue;
+            desired.set(keycombo, { action, shortcut: strokes[0] });
+        }
+    }
+
+    return desired;
+}
+
+function refreshDynamicGrabs() {
+    if (!actions.some(action => action.options.dynamic) && dynamicGrabs.size === 0)
+        return;
+
+    const desired = configuredDynamicBindings();
+    for (const [keycombo, grab] of dynamicGrabs) {
+        if (!desired.has(keycombo)) {
+            display.ungrab_accelerator(grab.id);
+            dynamicGrabs.delete(keycombo);
+        }
+    }
+
+    for (const [keycombo, { action, shortcut }] of desired) {
+        const oldGrab = dynamicGrabs.get(keycombo);
+        if (oldGrab) {
+            oldGrab.action = action;
+            continue;
+        }
+
+        const id = Utils.grab_accelerator(shortcut);
+        if (id === Meta.KeyBindingAction.NONE) {
+            Main.notifyError(_('PaperWM could not register a shortcut'), shortcut);
+            continue;
+        }
+
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(id), Shell.ActionMode.NORMAL);
+        dynamicGrabs.set(keycombo, { id, action });
+    }
+}
+
 /**
  * Bind a key to an action (possibly creating a new action)
  */
@@ -538,6 +688,12 @@ export function getBoundActionId(keystr) {
 }
 
 export function handleAccelerator(display, actionId, _deviceId, _timestamp) {
+    const grab = [...dynamicGrabs.values()].find(grab => grab.id === actionId);
+    if (grab) {
+        invokeAction(grab.action);
+        return;
+    }
+
     const action = actionIdMap[actionId];
     if (action) {
         console.debug("#keybindings", "Schemaless keybinding activated",

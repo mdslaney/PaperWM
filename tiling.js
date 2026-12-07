@@ -2633,9 +2633,9 @@ export const Spaces = class Spaces extends Map {
         return nSpaces <= nMonitors;
     }
 
-    switchMonitor(direction, move, warp = true) {
-        let focus = display.focus_window;
-        let monitor = focusMonitor();
+    switchMonitor(direction, move, warp = true, focus = display.focus_window) {
+        const monitor = (move && focus ? Main.layoutManager.monitors[focus.get_monitor()] : null) ??
+            focusMonitor();
         let currentSpace = this.monitors.get(monitor);
         let i = display.get_monitor_neighbor_index(monitor.index, direction);
         if (i === -1)
@@ -5646,14 +5646,17 @@ export function takeWindow(metaWindow, space, options = {}) {
                 }
             });
 
-        signals.connectOneShot(navigator, 'destroy', () => {
+        signals.connectOneShot(navigator, 'destroy', (_navigator, accepted) => {
             // ensure keyboard grabstate is dimissed (in case moving stopped via pointer)
             Navigator.dismissDispatcher(DispatcherMode.KEYBOARD);
             navigator.showTakeHint(false);
 
-            let selectedSpace = spaces.selectedSpace;
+            let selectedSpace = accepted ? spaces.selectedSpace : navigator.from;
             navigator._moving.forEach(w => {
-                changeSpace(w);
+                if (!accepted && w.get_workspace() !== selectedSpace.workspace)
+                    w.change_workspace(selectedSpace.workspace);
+                else if (accepted)
+                    changeSpace(w);
                 insertWindow(w, { existing: true, dropping: true });
 
                 // make space selectedWindow (keeps index for next insert)
