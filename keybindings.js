@@ -258,7 +258,7 @@ export function setupActions(settings) {
         Scratch.toggleScratchWindow);
 
     registerPaperAction("toggle-scratch-layer",
-        Scratch.toggleScratch);
+        () => Scratch.toggleScratch());
 
     registerPaperAction("toggle-scratch",
         Scratch.toggle,

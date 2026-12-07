@@ -6,6 +6,7 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import * as Settings from './settings.js';
+import { addScratchLayers } from './prefsScratchLayers.js';
 import { WorkspaceSettings } from './workspace.js';
 // eslint-disable-next-line no-unused-vars
 import * as KeybindingsPane from './prefsKeybinding.js';
@@ -426,6 +427,7 @@ class SettingsWidget {
         });
         const winpropsPane = this.builder.get_object('winpropsPane');
         winpropsPane.addWinprops(winprops);
+        addScratchLayers(extension, this.builder.get_object('winprops_page'), keybindingsPane, winpropsPane);
         winpropsPane.connect('changed', () => {
             // update gsettings with changes
             const rows = winpropsPane.rows

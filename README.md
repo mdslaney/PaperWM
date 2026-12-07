@@ -199,6 +199,12 @@ There's a single scrollable tiling per workspace. Adding another monitor simply 
 
 ### Scratch layer ###
 
+Create named layers in **Preferences → Winprops → Scratch Layers**. Their move and
+toggle actions appear under **Keybindings → Scratch layer**. A layer can be shown
+independently of the others, and **Winprops** can open matching windows directly
+in that layer. Removing a layer sends its windows and window rules to the
+default scratch layer.
+
 ![The floating scratch layer, with the alt tab menu open](https://github.com/paperwm/media/blob/master/scratch.png)
 
 The scratch layer is an escape hatch to a familiar floating layout. This layer is intended to store windows that are globally useful like chat applications and in general serve as the kitchen sink.
@@ -276,7 +282,7 @@ It's possible to set window properties using simple rules that will be applied w
 
 Property              | Input type                          | Input example | Description
 ----------------------|-------------------------------------|------------------|------------------
-`scratch_layer`       | Boolean                             | `true`, `false`  | if `true` window will be placed on the scratch layer.
+`scratch_layer`       | Boolean or layer ID                 | `true`, `false`, `"t"` | Opens the window in the default scratch layer, tiled, or in the named layer.
 `preferredWidth`      | String value with `%` or `px` unit         | `"50%"`, `"450px"`    | resizes the window width to the preferred width when it's created. </br>_Note<sup>1</sup>: property not applicable to windows on scratch layer._
 
 Window properties can be added using the `Winprops` tab of the PaperWM extension settings:
